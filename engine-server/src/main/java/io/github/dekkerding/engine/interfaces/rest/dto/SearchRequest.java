@@ -2,7 +2,6 @@ package io.github.dekkerding.engine.interfaces.rest.dto;
 
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.Max;
-import javax.validation.constraints.Min;
 
 /**
  * 检索请求 DTO —— POST /search 的请求体。
@@ -48,11 +47,19 @@ public class SearchRequest {
     @Max(value = 50, message = "rerankCandidates 不能超过 50")
     private Integer rerankCandidates;
 
+    /**
+     * 租户作用域（可选，agentic-rag-bridge 契约位）：缺省/null = "default"；
+     * 显式空白字符串由应用层拒绝（400）。本字段是面向外部编排服务（agent-memory）
+     * 的检索作用域语义携带参数——Q3 元数据过滤落地前仅保留契约位，不参与检索过滤。
+     */
+    private String tenantId;
+
     public String getQuery() { return query; }
     public Integer getTopK() { return topK; }
     public String getModality() { return modality; }
     public Boolean getRerank() { return rerank; }
     public Integer getRerankCandidates() { return rerankCandidates; }
+    public String getTenantId() { return tenantId; }
 
     /** 仅供 JSON 反序列化使用（Jackson 需要无参构造 + setter 或字段可见性） */
     public void setQuery(String query) { this.query = query; }
@@ -60,4 +67,5 @@ public class SearchRequest {
     public void setModality(String modality) { this.modality = modality; }
     public void setRerank(Boolean rerank) { this.rerank = rerank; }
     public void setRerankCandidates(Integer rerankCandidates) { this.rerankCandidates = rerankCandidates; }
+    public void setTenantId(String tenantId) { this.tenantId = tenantId; }
 }

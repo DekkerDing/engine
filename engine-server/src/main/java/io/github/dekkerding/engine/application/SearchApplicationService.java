@@ -81,6 +81,8 @@ public class SearchApplicationService {
     /** 检索模态参数的合法值（spec：text / image，缺省 text） */
     private static final String MODALITY_TEXT = "text";
     private static final String MODALITY_IMAGE = "image";
+    /** 检索租户作用域的缺省值（agentic-rag-bridge 契约位：缺省/null → default） */
+    private static final String TENANT_DEFAULT = "default";
 
     private final EmbeddingProviderRegistry providerRegistry;
     private final EmbeddingProvider textEmbeddingProvider;
@@ -166,7 +168,7 @@ public class SearchApplicationService {
      * @throws EngineException 400：空/纯空白查询；空间闸门（库内向量与当前模型不对应，见 InMemoryVectorIndex）
      */
     public SearchResult search(String query, Integer topK) {
-        return search(query, topK, null, null, null);
+        return search(query, topK, null, null, null, null);
     }
 
     /**
@@ -176,7 +178,7 @@ public class SearchApplicationService {
      * @throws EngineException 400：空/纯空白查询；未知模态值；空间闸门
      */
     public SearchResult search(String query, Integer topK, String modality) {
-        return search(query, topK, modality, null, null);
+        return search(query, topK, modality, null, null, null);
     }
 
     /**
@@ -189,10 +191,24 @@ public class SearchApplicationService {
      */
     public SearchResult search(String query, Integer topK, String modality,
                                Boolean rerank, Integer rerankCandidates) {
+        return search(query, topK, modality, rerank, rerankCandidates, null);
+    }
+
+    /**
+     * 检索全参入口（agentic-rag-bridge）——tenantId 为面向外部编排服务的检索作用域
+     * 契约位：缺省/null → "default"，显式空白字符串拒绝（400）；Q3 元数据过滤落地前
+     * 仅透传不参与检索过滤与缓存键（契约位语义，见 spec agentic-rag-service）。
+     *
+     * @param tenantId           租户作用域（可选）：null → "default"；纯空白 → 400
+     * @throws EngineException 400：空/纯空白查询；未知模态值；空白 tenantId；空间闸门
+     */
+    public SearchResult search(String query, Integer topK, String modality,
+                               Boolean rerank, Integer rerankCandidates, String tenantId) {
         if (query == null || query.trim().isEmpty()) {
             throw EngineException.badRequest("查询不能为空");
         }
         String normalizedModality = normalizeModality(modality);
+        String normalizedTenant = normalizeTenantId(tenantId);
         String trimmed = query.trim();
         int k = clampTopK(topK);
         int candidates = rerankCandidates == null
@@ -230,6 +246,42 @@ public class SearchApplicationService {
                     "未知检索模态: " + modality + "（支持: text / image）");
         }
         return normalized;
+    }
+
+    /**
+     * 租户作用域归一化（契约位校验）：未传 → default（缺省语义）；显式纯空白 → 400
+     * （与 query 空查询同款拒绝，防止"以为传了租户其实没传"的静默错误）。
+     * 空白判定用全量 Unicode whitespace（含全角空格 U+3000——中文租户名的常见笔误），
+     * 不依赖 String.trim() 的 ASCII 限定。
+     */
+    private String normalizeTenantId(String tenantId) {
+        if (tenantId == null) {
+            return TENANT_DEFAULT;
+        }
+        if (isBlank(tenantId)) {
+            throw EngineException.badRequest("tenantId 不能为空白字符串");
+        }
+        return tenantId.trim();
+    }
+
+    /** 全量 Unicode 空白判定（JDK 8 无 String.isBlank，用 Character.isWhitespace 循环） */
+    private boolean isBlank(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (!Character.isWhitespace(s.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 检索主链路就绪断言（agentic-rag-bridge D2 健康探针契约位）：TEXT 模态编码器
+     * 已装配 = 检索主链路可服务。不做真实检索、不探外部中间件——就绪状态是"进程活着 +
+     * 装配完整"这两件事的和；任何异常由容器级处理兜底成非 200 信封（spec：异常时
+     * 500/非 200，HTTP 语义透明，不藏降级）。
+     */
+    public boolean searchReady() {
+        return providerRegistry.find(EmbeddingModality.TEXT) != null;
     }
 
     // ---------- 检索主流程 ----------
